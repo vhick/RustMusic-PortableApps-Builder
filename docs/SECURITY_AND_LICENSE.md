@@ -5,7 +5,7 @@ This kit's original launcher, source adapters, workflows and validation scripts 
 Using the RustMusic icon does not grant an unqualified endorsement or PortableApps.com certification. Do not claim the application/installer is officially signed, and follow original developers' branding terms and PortableApps.com branding rules.
 
 Builder pins in this kit (not auto-upgrade suggestions):
-- `vhick/Portable-Package-Builder@v1.0.0` community `custom-nsis` engine.
+- `vhick/Portable-Package-Builder@v1.1.1` community `custom-nsis` engine (default), or explicit vendor-source `official` / `both`.
 - `vhick/portable-release-publisher@v1.1.1` publisher dry-run then live.
 - `actions/checkout@v4` and `actions/setup-node@v4` first-party GitHub actions.
 

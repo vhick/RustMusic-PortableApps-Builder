@@ -59,15 +59,28 @@ def make(root, executable, launcher, source, identity, evidence, dist):
     appdir=root/'App'/'RustMusic'; info=root/'App'/'AppInfo'; others=root/'Other'/'Source' 
     appdir.mkdir(parents=True);info.mkdir(parents=True);others.mkdir(parents=True)
     (root/'Data'/'Store').mkdir(parents=True)
-    (root/'Data'/'Tauri').mkdir(parents=True)
+    if identity.get('source_layout')!='native-rust-karbon':
+        (root/'Data'/'Tauri').mkdir(parents=True)
     check_pe(executable); check_pe(launcher)
     shutil.copy2(executable,appdir/APP)
     shutil.copy2(launcher,root/'RustMusicPortable.exe')
-    cfg=json.loads((source/'src-tauri'/'tauri.conf.json').read_text(encoding='utf-8'))
-    assert cfg['app']['appDirectoriesOverride']=='../../Data/Tauri'
-    assert cfg['identifier']=='com.larevuegeek.rustmusic.portable.vhick'
     version=identity['version']; revision=identity['package_revision']
-    assert cfg['version']==version
+    layout=identity.get('source_layout','tauri-svelte')
+    if layout=='tauri-svelte':
+        cfg=json.loads((source/'src-tauri'/'tauri.conf.json').read_text(encoding='utf-8'))
+        assert cfg['app']['appDirectoriesOverride']=='../../Data/Tauri'
+        assert cfg['identifier']=='com.larevuegeek.rustmusic.portable.vhick'
+        assert cfg['version']==version
+        icons=source/'src-tauri'/'icons'
+    elif layout=='native-rust-karbon':
+        import re
+        text=(source/'Cargo.toml').read_text(encoding='utf-8')
+        assert re.search(r'(?m)^version\s*=\s*"'+re.escape(version)+r'"\s*$',text)
+        assert 'RUSTMUSIC_DATA_DIR' in (source/'src/app/platform/paths.rs').read_text(encoding='utf-8')
+        assert 'RUSTMUSIC_PORTABLE_MODE' in (source/'src/core/system/autostart.rs').read_text(encoding='utf-8')
+        assert 'RUSTMUSIC_DATA_DIR' in (source/'src/core/settings_manager/settings_manager.rs').read_text(encoding='utf-8')
+        icons=source/'icons'
+    else: raise RuntimeError(f'Unrecognized source layout: {layout}')
     ini=f'''[Format]
 Type=PortableApps.comFormat
 Version=3.8
@@ -90,14 +103,13 @@ EULAVersion=1
 
 [Version]
 PackageVersion={version}.0
-DisplayVersion={version} ({revision})
+DisplayVersion={version} {revision}
 
 [Control]
 Icons=1
 Start=RustMusicPortable.exe
 '''
     (info/'appinfo.ini').write_text(ini,encoding='utf-8')
-    icons=source/'src-tauri'/'icons'
     ico=icons/'icon.ico'; assert ico.is_file(), 'Official upstream ICO missing'
     shutil.copy2(ico,info/'appicon.ico')
     png=icons/'32x32.png'
@@ -128,14 +140,18 @@ Start=RustMusicPortable.exe
 Corresponding source is the pinned tag/commit recorded in BUILD-IDENTITY.json,
 modified with portable_adapter.py (provided here and in the builder repository).
 This release should also provide the complete patched source ZIP as a separate asset.
-Executable: App/RustMusic/RustMusic.exe. Tauri 2.12+ stores plugin/WebView
-state in Data/Tauri. RustMusic DB/logs/home config: Data/Store.
-DO NOT use the ordinary RustMusic in-app updater. Upgrade this package through
+Executable: App/RustMusic/RustMusic.exe.
+For RustMusic 0.4.x, Tauri/WebView data is in Data/Tauri; DB/logs in Data/Store.
+For RustMusic 0.5.x (native Rust), RUSTMUSIC_DATA_DIR points to Data/Store.
+IMPORTANT: The native RustMusic in-app updater has NOT been disabled or runtime validated.
+DO NOT use the ordinary RustMusic in-app updater in a portable package. Upgrade this package through
 its PortableApps-style installer or replace App/ and Other/ after app exits.
 NEVER delete Data. Do not overwrite music folders, installed RustMusic, or profiles.
 Windows WebView2 Runtime is an external OS dependency.
 This is a community PortableApps-style build, not official PortableApps certification.
 ''',encoding='utf-8')
+    from prepare_official import prepare
+    prepare(root)
     dist.mkdir(parents=True,exist_ok=True)
     binary_zip=dist/f'RustMusicPortable_{version}_{revision}_Win64.zip'
     if binary_zip.exists():raise RuntimeError('Output already exists')
@@ -144,7 +160,8 @@ This is a community PortableApps-style build, not official PortableApps certific
     with zipfile.ZipFile(binary_zip,'r') as z:
         assert z.testzip() is None
         files=set(z.namelist())
-        assert f'{ROOT}/Data/Store/' in files and f'{ROOT}/Data/Tauri/' in files
+        assert f'{ROOT}/Data/Store/' in files
+        if layout=='tauri-svelte': assert f'{ROOT}/Data/Tauri/' in files
     source_zip=dist/f'RustMusicPortable_{version}_{revision}_ModifiedSource.zip'
     IGNORE_DIRS={'.git','node_modules','target','build','dist','.svelte-kit','.turbo','coverage'}
     with zipfile.ZipFile(source_zip,'w',allowZip64=True) as z:

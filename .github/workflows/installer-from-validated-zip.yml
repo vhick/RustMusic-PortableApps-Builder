@@ -14,6 +14,15 @@ on:
         description: 'NEW portable- prefixed Release tag, different from source_tag'
         required: true
         type: string
+      installer_engine:
+        description: Installer engine (custom, official vendor source, or both)
+        type: choice
+        required: true
+        default: custom-nsis
+        options:
+          - custom-nsis
+          - official
+          - both
       publish:
         description: 'Publish verified ZIP + installer to NEW release'
         type: boolean
@@ -27,9 +36,10 @@ concurrency:
 jobs:
   package:
     runs-on: windows-2022
-    timeout-minutes: 35
+    timeout-minutes: 50
     env:
       GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
       PYTHONUTF8: '1'
       PYTHONIOENCODING: 'utf-8'
       SOURCE_TAG: ${{ inputs.source_tag }}
@@ -61,26 +71,34 @@ jobs:
           python scripts/validate_portable.py --zip (Join-Path 'work/download' $env:SOURCE_ASSET) --extract 'work/extracted'
           if ($LASTEXITCODE -ne 0) { throw 'Extraction/static verification failed' }
           Copy-Item -LiteralPath (Join-Path 'work/download' $env:SOURCE_ASSET) -Destination dist
+      - name: Verify pinned shared action interfaces
+        run: python scripts/check_action_contracts.py --out work/action-contracts.json
+      - name: Prepare official-compatible disposable stage (legacy ZIP remains unchanged)
+        if: inputs.installer_engine != 'custom-nsis'
+        run: python scripts/prepare_official.py --root work/extracted/RustMusicPortable
       - name: Shared installer builder, no upstream compilation
         id: installer
         continue-on-error: true
-        uses: vhick/Portable-Package-Builder@v1.0.0
+        uses: vhick/Portable-Package-Builder@v1.1.1
         with:
           source-dir: work/extracted/RustMusicPortable
           output-dir: dist
-          engine: custom-nsis
+          engine: ${{ inputs.installer_engine }}
           running-exe: 'App\RustMusic\RustMusic.exe'
-          package-revision: b1r1
+          package-revision: b1r3
           timeout-seconds: '1200'
       - name: Independently validate created installer
         id: check
         if: steps.installer.outcome == 'success'
         continue-on-error: true
         env:
-          INSTALLER_FILE: ${{ steps.installer.outputs.installer-file }}
-          INSTALLER_SHA: ${{ steps.installer.outputs.installer-sha256 }}
+          CUSTOM_INSTALLER_FILE: ${{ steps.installer.outputs.custom-installer-file }}
+          CUSTOM_INSTALLER_SHA: ${{ steps.installer.outputs.custom-installer-sha256 }}
+          OFFICIAL_INSTALLER_FILE: ${{ steps.installer.outputs.official-installer-file }}
+          OFFICIAL_INSTALLER_SHA: ${{ steps.installer.outputs.official-installer-sha256 }}
+          INSTALLER_ENGINE: ${{ inputs.installer_engine }}
         run: |
-          ./scripts/validate_installer.ps1 -Installer $env:INSTALLER_FILE -ExpectedSha $env:INSTALLER_SHA
+          ./scripts/validate_selected_installers.ps1 -Engine $env:INSTALLER_ENGINE -OutputDir dist
       - name: Quarantine failed or unvalidated installer; retain verified ZIP
         if: steps.installer.outcome != 'success' || steps.check.outcome != 'success'
         run: |

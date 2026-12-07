@@ -44,5 +44,5 @@ Evidence labels below mean **SOURCE-INSPECTED** when actual upstream file text w
 - Windows Tauri configuration: https://raw.githubusercontent.com/larevuegeek/rustmusic-desktop/v0.4.4/src-tauri/tauri.conf.json
 - Tauri 2.12 override feature: https://v2.tauri.app/release/tauri/v2.12.0/
 - Tauri config reference: https://v2.tauri.app/reference/config/#appdirectoriesoverride
-- Shared Package Builder: https://raw.githubusercontent.com/vhick/Portable-Package-Builder/v1.0.0/action.yml
+- Shared Package Builder: https://raw.githubusercontent.com/vhick/Portable-Package-Builder/v1.1.1/action.yml
 - Shared Publisher: https://raw.githubusercontent.com/vhick/portable-release-publisher/v1.1.1/action.yml

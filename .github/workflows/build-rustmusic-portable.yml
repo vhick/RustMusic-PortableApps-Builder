@@ -3,10 +3,19 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'latest or explicit stable version (e.g. v0.4.4)'
+        description: 'latest or explicit stable version (e.g. v0.5.2)'
         required: true
         type: string
         default: latest
+      installer_engine:
+        description: Installer engine (custom, official vendor source, or both)
+        type: choice
+        required: true
+        default: custom-nsis
+        options:
+          - custom-nsis
+          - official
+          - both
       publish:
         description: 'Publish validated packages to Releases'
         type: boolean
@@ -30,7 +39,8 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       PYTHONUTF8: '1'
       PYTHONIOENCODING: 'utf-8'
-      BUILDER_REVISION: 'b1r1'
+      BUILDER_REVISION: 'b1r3'
+      INSTALLER_ENGINE: ${{ inputs.installer_engine }}
       REQUESTED_VERSION: ${{ inputs.version }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -43,7 +53,7 @@ jobs:
       - name: Resolve stable release and fetch exact upstream tagged source
         id: upstream
         run: |
-          python scripts/resolve_upstream.py --version "$env:REQUESTED_VERSION" --source work/upstream --revision "$env:BUILDER_REVISION" --evidence work/build-identity.json
+          python scripts/resolve_upstream.py --version "$env:REQUESTED_VERSION" --source work/upstream --revision "$env:BUILDER_REVISION" --engine "$env:INSTALLER_ENGINE" --evidence work/build-identity.json
       - name: Confirm source integrity and known pin interfaces
         if: steps.upstream.outputs.exists != 'true'
         run: |
@@ -51,7 +61,7 @@ jobs:
           git -C work/upstream rev-parse HEAD
           git -C work/upstream status --short
       - name: Setup Node 22
-        if: steps.upstream.outputs.exists != 'true'
+        if: steps.upstream.outputs.exists != 'true' && steps.upstream.outputs.layout == 'tauri-svelte'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -65,18 +75,24 @@ jobs:
           rustup target add x86_64-pc-windows-msvc
           rustc --version
           cmake --version
+      - name: Cache native Rust build dependencies (native 0.5+ only)
+        if: steps.upstream.outputs.exists != 'true' && steps.upstream.outputs.layout == 'native-rust-karbon'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: work/upstream -> target
+          key: rustmusic-native-win64
       - name: Apply application-specific storage, updater and identity patches
         if: steps.upstream.outputs.exists != 'true'
         run: |
           python scripts/portable_adapter.py --source work/upstream --evidence work/adapter-evidence.json
-      - name: Install locked Node dependencies
-        if: steps.upstream.outputs.exists != 'true'
+      - name: Install locked Node dependencies (0.4.x Tauri only)
+        if: steps.upstream.outputs.exists != 'true' && steps.upstream.outputs.layout == 'tauri-svelte'
         working-directory: work/upstream
         run: |
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
-      - name: Compile real upstream RustMusic from source (no standard installer)
-        if: steps.upstream.outputs.exists != 'true'
+      - name: Compile legacy Tauri RustMusic from source (0.4.x)
+        if: steps.upstream.outputs.exists != 'true' && steps.upstream.outputs.layout == 'tauri-svelte'
         working-directory: work/upstream
         run: |
           npm run tauri build -- --no-bundle --ci
@@ -85,6 +101,23 @@ jobs:
           $lock=(Get-FileHash 'src-tauri/Cargo.lock' -Algorithm SHA256).Hash.ToLower()
           $expected=(Get-Content '..\build-identity.json' -Raw | ConvertFrom-Json).dependency_lock_sha256.'src-tauri/Cargo.lock'
           if ($lock -ne $expected) { throw 'Cargo.lock changed: non-reproducible dependency resolution' }
+      - name: Compile native-Rust RustMusic from source (0.5+, no installer)
+        if: steps.upstream.outputs.exists != 'true' && steps.upstream.outputs.layout == 'native-rust-karbon'
+        working-directory: work/upstream
+        run: |
+          # Upstream release.yml intentionally compiles WITHOUT --locked for its
+          # official Cargo.lock compatibility. Preserve effective modified source.
+          cargo build --release --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Native RustMusic 0.5+ cargo compilation failed' }
+          if (-not (Test-Path -LiteralPath 'target/x86_64-pc-windows-msvc/release/rustmusic.exe')) { throw 'Native Windows x64 RustMusic executable missing' }
+          $exe = 'target/x86_64-pc-windows-msvc/release/rustmusic.exe'
+          $h = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Native upstream source compilation completed. exe SHA256=$h"
+      - name: Record native effective dependency lockfile after compilation
+        if: steps.upstream.outputs.exists != 'true' && steps.upstream.outputs.layout == 'native-rust-karbon'
+        run: |
+          python scripts/record_effective_lock.py --source work/upstream --identity work/build-identity.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency provenance recording failed' }
       - name: Compile original genuine Windows launcher with Visual C++
         if: steps.upstream.outputs.exists != 'true'
         run: |
@@ -92,7 +125,11 @@ jobs:
       - name: Stage, generate correctly sized upstream icons and package ZIP + complete modified GPL source
         if: steps.upstream.outputs.exists != 'true'
         run: |
-          python scripts/package_portable.py --root work/RustMusicPortable --executable work/upstream/src-tauri/target/release/RustMusic.exe --launcher work/launcher/RustMusicPortable.exe --source work/upstream --identity work/build-identity.json --evidence work/adapter-evidence.json --dist dist
+          if ('${{ steps.upstream.outputs.layout }}' -eq 'native-rust-karbon') {
+            $exe = 'work/upstream/target/x86_64-pc-windows-msvc/release/rustmusic.exe'
+          } else { $exe = 'work/upstream/src-tauri/target/release/RustMusic.exe' }
+          python scripts/package_portable.py --root work/RustMusicPortable --executable $exe --launcher work/launcher/RustMusicPortable.exe --source work/upstream --identity work/build-identity.json --evidence work/adapter-evidence.json --dist dist
+          if ($LASTEXITCODE -ne 0) { throw 'PortableApps ZIP/source packaging failed' }
       - name: Independently validate PortableApps package and ZIP
         if: steps.upstream.outputs.exists != 'true'
         run: |
@@ -103,23 +140,26 @@ jobs:
         id: installer
         if: steps.upstream.outputs.exists != 'true'
         continue-on-error: true
-        uses: vhick/Portable-Package-Builder@v1.0.0
+        uses: vhick/Portable-Package-Builder@v1.1.1
         with:
           source-dir: work/RustMusicPortable
           output-dir: dist
-          engine: custom-nsis
+          engine: ${{ inputs.installer_engine }}
           running-exe: 'App\RustMusic\RustMusic.exe'
-          package-revision: b1r1
+          package-revision: b1r3
           timeout-seconds: '1200'
       - name: Independently validate actual installer when generated
         id: installer_validation
         if: steps.upstream.outputs.exists != 'true' && steps.installer.outcome == 'success'
         continue-on-error: true
         env:
-          INSTALLER_FILE: ${{ steps.installer.outputs.installer-file }}
-          INSTALLER_SHA: ${{ steps.installer.outputs.installer-sha256 }}
+          CUSTOM_INSTALLER_FILE: ${{ steps.installer.outputs.custom-installer-file }}
+          CUSTOM_INSTALLER_SHA: ${{ steps.installer.outputs.custom-installer-sha256 }}
+          OFFICIAL_INSTALLER_FILE: ${{ steps.installer.outputs.official-installer-file }}
+          OFFICIAL_INSTALLER_SHA: ${{ steps.installer.outputs.official-installer-sha256 }}
+          INSTALLER_ENGINE: ${{ inputs.installer_engine }}
         run: |
-          ./scripts/validate_installer.ps1 -Installer $env:INSTALLER_FILE -ExpectedSha $env:INSTALLER_SHA
+          ./scripts/validate_selected_installers.ps1 -Engine $env:INSTALLER_ENGINE -OutputDir dist
       - name: Quarantine failed or unvalidated installer; never publish it
         if: steps.upstream.outputs.exists != 'true' && (steps.installer.outcome != 'success' || steps.installer_validation.outcome != 'success')
         run: |
@@ -131,7 +171,7 @@ jobs:
         with:
           files: 'dist/*.zip;dist/*.paf.exe'
           tag: ${{ steps.upstream.outputs.release_tag }}
-          release-title: RustMusic PortableApps ${{ steps.upstream.outputs.version }} (b1r1)
+          release-title: RustMusic PortableApps ${{ steps.upstream.outputs.version }} (b1r3, ${{ inputs.installer_engine }})
           keep-releases: '3'
           prune: 'false'
           dry-run: 'true'
@@ -141,7 +181,7 @@ jobs:
         with:
           files: 'dist/*.zip;dist/*.paf.exe'
           tag: ${{ steps.upstream.outputs.release_tag }}
-          release-title: RustMusic PortableApps ${{ steps.upstream.outputs.version }} (b1r1)
+          release-title: RustMusic PortableApps ${{ steps.upstream.outputs.version }} (b1r3, ${{ inputs.installer_engine }})
           keep-releases: '3'
           prune: 'false'
           dry-run: 'false'

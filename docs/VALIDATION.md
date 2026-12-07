@@ -5,7 +5,7 @@ Do not report compilation or GUI runtime as tested merely because a synthetic so
 | Stage | Kit creation status | What a successful Windows GitHub workflow proves | Further acceptance |
 |---|---|---|---|
 | Upstream version/tag/commit | SOURCE-INSPECTED; full SHA requires checkout | Exact tagged source commit is recorded and stable release chosen | Confirm tag is the intended trusted developer release |
-| GitHub Action interfaces | SOURCE-INSPECTED at v1.0.0/v1.1.1 | Contracts re-fetched and checked at runtime | Inspect exact action implementation changes / immutable SHA pin later |
+| GitHub Action interfaces | SOURCE-INSPECTED at v1.1.1/v1.1.1 | Contracts re-fetched and checked at runtime | Inspect exact action implementation changes / immutable SHA pin later |
 | Static unit tests | STATIC-VALIDATED (5 synthetic tests) | Source adapter fixture, YAML text, basic invalid-PE and path checks | Repeat on Windows |
 | Actual RustMusic x64 compilation | NOT YET VERIFIED | Tauri built a PE with source patches | Open app on Windows and exercise music playback |
 | C++ launcher x64 compilation | NOT YET VERIFIED | Real PE compiled with MSVC; binary SHA recorded | Launch from movable folder, CLI forwarding, tray exit |

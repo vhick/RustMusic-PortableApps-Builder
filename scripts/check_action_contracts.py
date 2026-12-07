@@ -17,10 +17,12 @@ from pathlib import Path
 
 ACTIONS = {
     'package_builder': {
-        'repo': 'vhick/Portable-Package-Builder', 'tag': 'v1.0.0',
+        'repo': 'vhick/Portable-Package-Builder', 'tag': 'v1.1.1',
         'fields': ('source-dir:', 'output-dir:', 'engine:', 'running-exe:',
                    'timeout-seconds:', 'package-revision:', 'installer-file:',
-                   'installer-sha256:', 'app-id:', 'app-version:'),
+                   'installer-sha256:', 'app-id:', 'app-version:', 'official-source-dir:',
+                   'custom-installer-file:', 'custom-installer-sha256:',
+                   'official-installer-file:', 'official-installer-sha256:'),
     },
     'release_publisher': {
         'repo': 'vhick/portable-release-publisher', 'tag': 'v1.1.1',
@@ -32,7 +34,7 @@ ACTIONS = {
 def fetch_json(url):
     headers = {
         'Accept': 'application/vnd.github+json',
-        'User-Agent': 'RustMusicPortable-Builder/b1r1',
+        'User-Agent': 'RustMusicPortable-Builder/b1r3',
         'X-GitHub-Api-Version': '2022-11-28',
     }
     if os.getenv('GITHUB_TOKEN'):
@@ -42,7 +44,7 @@ def fetch_json(url):
 
 def fetch_bytes(url):
     with urllib.request.urlopen(urllib.request.Request(url, headers={
-        'User-Agent': 'RustMusicPortable-Builder/b1r1',
+        'User-Agent': 'RustMusicPortable-Builder/b1r3',
     }), timeout=45) as r:
         return r.read()
 

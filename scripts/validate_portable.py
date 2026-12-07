@@ -6,7 +6,7 @@ from package_portable import check_pe,png_dimensions
 ROOT='RustMusicPortable'
 REQUIRED=['RustMusicPortable.exe','App/RustMusic/RustMusic.exe','App/AppInfo/appinfo.ini',
  'App/AppInfo/appicon.ico','App/AppInfo/appicon_16.png','App/AppInfo/appicon_32.png',
- 'Data/Store/','Data/Tauri/','Other/Source/BUILD-IDENTITY.json',
+ 'Data/Store/','Other/Source/BUILD-IDENTITY.json',
  'Other/Source/PORTABLE-ADAPTER-EVIDENCE.json','Other/Source/SHARED-ACTIONS-EVIDENCE.json',
  'Other/Source/LICENSE-RustMusic-GPL-3.0.txt']
 
@@ -29,6 +29,9 @@ def validate_stage(path):
     assert ini.get('Control','Start')=='RustMusicPortable.exe'
     assert re.fullmatch(r'\d+\.\d+\.\d+\.\d+',ini.get('Version','PackageVersion'))
     identity=json.loads((path/'Other/Source/BUILD-IDENTITY.json').read_text(encoding='utf-8'))
+    if identity.get('builder_revision')=='b1r3':
+        assert (path/'help.html').is_file() and (path/'Other/Source/installer.ini').is_file()
+    if identity.get('source_layout')=='tauri-svelte':assert (path/'Data/Tauri').is_dir()
     assert len(identity['commit_sha'])==40
     assert identity['upstream_tag']=='v'+identity['version']
     assert hashlib.sha256((path/'App/RustMusic/RustMusic.exe').read_bytes()).hexdigest()==identity['application_binary_sha256']
@@ -58,6 +61,8 @@ def validate_zip(path):
         ini=z.read(ROOT+'/App/AppInfo/appinfo.ini').decode('utf-8')
         assert 'Start=RustMusicPortable.exe' in ini and 'AppID=RustMusicPortable' in ini
         evidence=json.loads(z.read(ROOT+'/Other/Source/BUILD-IDENTITY.json'))
+        if evidence.get('builder_revision')=='b1r3':
+            assert ROOT+'/help.html' in names and ROOT+'/Other/Source/installer.ini' in names
         assert evidence['source_kind']=='git-tag-from-official-GitHub'
         assert evidence['application_binary_sha256']==hashlib.sha256(z.read(ROOT+'/App/RustMusic/RustMusic.exe')).hexdigest()
         return evidence

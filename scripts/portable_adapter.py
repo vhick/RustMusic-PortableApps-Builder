@@ -59,7 +59,7 @@ def replace_exact(p: Path, old: str, new: str, label: str):
     p.write_text(s.replace(old, new), encoding='utf-8', newline='\n')
 
 
-def adapt(root: Path, evidence: Path):
+def adapt_tauri(root: Path, evidence: Path):
     rust = root / 'src-tauri' / 'src'
     conf = root / 'src-tauri' / 'tauri.conf.json'
     package = root / 'package.json'
@@ -136,6 +136,68 @@ def adapt(root: Path, evidence: Path):
                'adapter_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     evidence.write_text(json.dumps(payload,indent=2)+'\n', encoding='utf-8')
     print(json.dumps(payload, indent=2))
+
+
+
+
+def adapt_native(root: Path, evidence: Path):
+    """RustMusic 0.5+ karbon-ui source. Verified source uses RUSTMUSIC_DATA_DIR for
+    the SQLite database, window state, covers and logs. Patch remaining HOME config
+    and deny modifying an installed RustMusic autostart entry from portable builds.
+    """
+    import re
+    cargo=root/'Cargo.toml';path=root/'src/app/platform/paths.rs'
+    sm=root/'src/core/settings_manager/settings_manager.rs'
+    auto=root/'src/core/system/autostart.rs'
+    assert cargo.is_file() and path.is_file() and sm.is_file() and auto.is_file(), 'Unknown native RustMusic source layout'
+    cargo_text=cargo.read_text(encoding='utf-8')
+    assert 'karbon-ui' in cargo_text and 'karbon-updater' in cargo_text, 'Unexpected framework architecture'
+    paths=path.read_text(encoding='utf-8')
+    assert paths.count('RUSTMUSIC_DATA_DIR')>=2 and 'data_root()' in paths and 'app_data_dir()' in paths
+    assert 'dirs::data_dir()' in paths and 'dirs::config_dir' in paths, 'Native source paths changed: audit first'
+    # App-specific root override supplied by compiled launcher (absolute path).
+    settings=sm.read_text(encoding='utf-8')
+    start='let home_dir = match env::var_os("HOME") {'
+    stop='let mut config_path = home_dir;'
+    if settings.count(start)!=1 or settings.count(stop)!=1:raise RuntimeError('Native settings source drift')
+    before,tail=settings.split(start,1)
+    _,after=tail.split(stop,1)
+    replacement='''''''''let home_dir = std::env::var_os("RUSTMUSIC_DATA_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))
+                .map(PathBuf::from).unwrap_or_default());
+        let mut config_path = home_dir;''''''''' 
+    sm.write_text(before+replacement+after,encoding='utf-8',newline='\n')
+    # The upstream UI's autostart toggles use the same registry value as the
+    # installed edition. Deny both creation and deletion in the portable edition.
+    autostart=auto.read_text(encoding='utf-8')
+    anchor='pub fn set(enabled: bool) -> Result<(), String> {'
+    assert autostart.count(anchor)==1 and 'CurrentVersion\\Run' in autostart, 'Native autostart source drift'
+    guard='''''''''pub fn set(enabled: bool) -> Result<(), String> {
+    if std::env::var_os("RUSTMUSIC_PORTABLE_MODE").is_some() {
+        return Err("PortableApps edition: do not change Windows autostart registrations".into());
+    }''''''''' 
+    auto.write_text(autostart.replace(anchor,guard),encoding='utf-8',newline='\n')
+    # No unreviewed broad AppData harvesting. Native updater remains a runtime
+    # acceptance limitation; never pretend that changing the Rust source tag
+    # proves its updater safe. The user must update via the builder's package.
+    changed=['src/core/settings_manager/settings_manager.rs','src/core/system/autostart.rs']
+    evidence.parent.mkdir(parents=True,exist_ok=True)
+    data={'source_layout':'native-rust-karbon','identifier':'com.larevuegeek.rustmusic',
+          'portable_data_variable':'RUSTMUSIC_DATA_DIR','portable_guard_variable':'RUSTMUSIC_PORTABLE_MODE',
+          'storage_root':'Data/Store','changed_paths':changed,
+          'native_updater':'UNVERIFIED: do not use in-app installer; update through GitHub release ZIP/PAF',
+          'note':'No Tauri/WebView2 in RustMusic >=0.5.0; autostart host writes blocked at source',
+          'adapter_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+    evidence.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
+    print(json.dumps(data,indent=2))
+
+
+def adapt(root: Path, evidence: Path):
+    if (root/'Cargo.toml').is_file() and (root/'src/app/platform/paths.rs').is_file():
+        return adapt_native(root,evidence)
+    return adapt_tauri(root,evidence)
 
 if __name__ == '__main__':
     ap=argparse.ArgumentParser(); ap.add_argument('--source',required=True); ap.add_argument('--evidence',required=True)

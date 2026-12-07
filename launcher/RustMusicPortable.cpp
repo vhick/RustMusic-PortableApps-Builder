@@ -1,6 +1,7 @@
 // RustMusic PortableApps launcher - original source, x64 Windows PE.
-// We do not edit system APPDATA/LOCALAPPDATA/TEMP. Tauri appDirectoriesOverride
-// and the audited Rust source adapter route application state into Data/.
+// We do not edit system APPDATA/LOCALAPPDATA/TEMP. RustMusic v0.5+ uses
+// RUSTMUSIC_DATA_DIR, and its HOME settings path is patched at source.
+// RustMusic v0.4.x retains the independently audited Tauri source adapter.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -55,6 +56,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (ec) {MessageBoxW(nullptr,L"Cannot create Data\\Store. Check USB permissions.",L"RustMusic Portable",MB_ICONERROR);return 4;}
     std::filesystem::create_directories(tauri,ec);
     if (ec) {MessageBoxW(nullptr,L"Cannot create Data\\Tauri. Check USB permissions.",L"RustMusic Portable",MB_ICONERROR);return 4;}
+    // Child process inherits only these app-scoped variables. Existing host
+    // APPDATA/USERPROFILE/TEMP and other applications remain unchanged.
+    if (!SetEnvironmentVariableW(L"RUSTMUSIC_DATA_DIR",store.c_str()) ||
+        !SetEnvironmentVariableW(L"RUSTMUSIC_PORTABLE_MODE",L"1")) {
+      MessageBoxW(nullptr,L"Cannot configure RustMusic portable data environment.",L"RustMusic Portable",MB_ICONERROR);
+      return 9;
+    }
     int argc=0; LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if (!argv) return 5;
     std::wstring command=quote(inner.wstring());
@@ -64,7 +72,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     STARTUPINFOW si{}; si.cb=sizeof(si); PROCESS_INFORMATION pi{};
     std::wstring working=inner.parent_path().wstring();
     BOOL ok=CreateProcessW(inner.c_str(),buffer.data(),nullptr,nullptr,FALSE,0,nullptr,working.c_str(),&si,&pi);
-    if (!ok) {MessageBoxW(nullptr,L"RustMusic could not start. Ensure Windows WebView2 is available.",L"RustMusic Portable",MB_ICONERROR);return 6;}
+    if (!ok) {MessageBoxW(nullptr,L"RustMusic could not start. Check build compatibility and Windows prerequisites.",L"RustMusic Portable",MB_ICONERROR);return 6;}
     CloseHandle(pi.hThread);
     // Keep launcher attached until the music player fully exits (including tray mode).
     DWORD w=WaitForSingleObject(pi.hProcess,INFINITE);
